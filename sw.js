@@ -1,6 +1,6 @@
 // Cabinet Count service worker: keeps the app working offline.
 // Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = "cabinet-count-v17";
+const VERSION = "cabinet-count-v18";
 const SHELL = [
   "./",
   "./index.html",
