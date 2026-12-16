@@ -253,8 +253,28 @@ const randId=()=>"it_"+Date.now().toString(36)+Math.random().toString(36).slice(
 const idForItem=d=>d.barcode?("bc_"+d.barcode.replace(/[^A-Za-z0-9]/g,"").slice(0,60)):randId();
 function safeImg(u){u=String(u||"");return /^https:\/\/[^\s"'<>]{6,600}$/.test(u)?u:"";}
 function safePhoto(p){p=String(p||"");return p.length<=90000&&/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(p)?p:"";}
+// Store brands are dropped from names (the shelf already tells you where it came from), and names are
+// written in Title Case so lists from different databases look alike. Words with their own mix of
+// capitals (McCormick, GreenWise) are kept as they are; units and small joining words stay lowercase.
+const STORE_BRANDS=/\b(?:kirkland(?:\s+signature)?|kroger|publix)\b\s*[®™]?(?:'s\b)?/gi;
+const NAME_LOWER=new Set("an and as at by for from in of on or the to with oz fl lb lbs ct pk g kg mg ml".split(" "));
+const NAME_UPPER=new Set("bbq xl xxl usa usda pb&j pb tv ny ii iii".split(" "));
+function titleWord(w,first){
+  const lw=w.toLowerCase();
+  if(NAME_UPPER.has(lw))return w.toUpperCase();
+  if(!first&&NAME_LOWER.has(lw))return lw;
+  if(/^\d/.test(w))return lw; // 12oz, 2%, 1/2lb
+  if(/[a-z]/.test(w.slice(1))&&/[A-Z]/.test(w.slice(1)))return w; // McCormick, GreenWise
+  return lw.replace(/(^|[-\/(."“])([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+}
+function cleanName(n){
+  const orig=String(n||"").replace(/\s+/g," ").trim();
+  let s=orig.replace(STORE_BRANDS," ").replace(/\s+/g," ").replace(/^[\s\-–—,:|&]+|[\s\-–—,:|&]+$/g,"").replace(/\(\s*\)/g,"").trim();
+  if(!/[A-Za-z0-9]/.test(s))s=orig; // the brand was the whole name
+  return s.split(" ").map((w,i)=>titleWord(w,i===0)).join(" ");
+}
 function cleanItem(d){
-  const o={name:String(d.name||"").trim().slice(0,200)||"Unnamed item",barcode:normCode(d.barcode||"").slice(0,64),
+  const o={name:cleanName(d.name).slice(0,200)||"Unnamed item",barcode:normCode(d.barcode||"").slice(0,64),
     location:!d.location?"Cabinet":LOCS.includes(d.location)?d.location:"Other",
     qty:Math.max(0,parseInt(d.qty)||0),low:Math.max(0,parseInt(d.low)||0)};
   const img=safeImg(d.img),photo=safePhoto(d.photo);
@@ -442,6 +462,12 @@ function makeThumb(file){
     im.src=u;
   });
 }
+// Tidy names saved before store brands were dropped and Title Case was used. Once per list per visit.
+const namesCleaned=new Set();
+function migrateNames(){
+  if(namesCleaned.has(store))return;namesCleaned.add(store);
+  for(const i of state.items){const n=cleanName(i.name).slice(0,200);if(n&&n!==i.name)store.patch(i.id,{name:n});}
+}
 // Look up pictures for items scanned before this feature existed (or added without a lookup). Once per list per visit.
 const backfilled=new Set();
 async function backfillPictures(){
@@ -486,6 +512,11 @@ function offImage(p){
   return safeImg(p.image_front_small_url||any(sel&&sel.small)||any(sel&&sel.display)||p.image_front_url||p.image_small_url||p.image_url);
 }
 async function lookup(code){
+  const r=await lookupRaw(code);
+  if(r&&r.name)r.name=cleanName(r.name);
+  return r;
+}
+async function lookupRaw(code){
   if(!/^\d{8,14}$/.test(code)||!navigator.onLine)return null;
   const upcA=code.length===8?upcEtoA(code):"";
   const tries=[];for(const c of [code,upcA])if(c){if(c.length===12)tries.push("0"+c);tries.push(c);}
@@ -522,7 +553,7 @@ const Local={
   load(){try{this.items=JSON.parse(lsGet(LOCAL_KEY)||"[]");}catch(e){this.items=[];}if(!Array.isArray(this.items))this.items=[];},
   persist(){if(!lsSet(LOCAL_KEY,JSON.stringify(this.items)))toast("Couldn't save. Your phone may be out of storage.");},
   emit(){if(store===this){state.items=this.items.map(i=>({...i}));render();}},
-  start(){this.load();this.emit();setTimeout(()=>{migrateLots();backfillPictures();},2500);},
+  start(){this.load();this.emit();setTimeout(()=>{migrateLots();migrateNames();backfillPictures();},2500);},
   add(d){const id=randId();this.items.push({id,...cleanItem(d),updatedAt:Date.now()});this.persist();this.emit();return id;},
   update(id,d){const k=this.items.findIndex(i=>i.id===id);if(k<0)return;this.items[k]={id,...cleanItem(d),updatedAt:Date.now()};this.persist();this.emit();},
   patch(id,f){const it=this.items.find(i=>i.id===id);if(!it)return;Object.assign(it,f);this.persist();this.emit();},
@@ -586,7 +617,7 @@ const Cloud={
       state.items=s.docs.map(d=>({id:d.id,...d.data()}));state.loading=false;
       render();
       if(this.importQueue&&!s.metadata.fromCache)this.runImport();
-      if(!s.metadata.fromCache)setTimeout(()=>{migrateLots();backfillPictures();},2500);
+      if(!s.metadata.fromCache)setTimeout(()=>{migrateLots();migrateNames();backfillPictures();},2500);
     },lost));
   },
   lostAccess(){
@@ -796,6 +827,7 @@ function renderBanner(soon){
 // Each entry is [date, title, text], newest first. Add new entries at the top with today's date.
 // The popup shows a phone only the entries newer than the last one it saw; the ⋯ menu shows them all.
 const WHATS_NEW=[
+  ["2026-12-16","Tidier item names","Kroger, Publix and Kirkland are left off item names now, and every name is written in Title Case, like Creamy Peanut Butter. Your saved items were tidied up too."],
   ["2026-11-05","Turn Low tags off","If you usually keep just one of something, the Low tag can get noisy. Open the ⋯ menu and switch off Show Low tags. Out tags and the Running low filter still work."],
   ["2026-10-29","Used-up items step aside","When something hits 0 it leaves the main list. It's still remembered: find it under Running low or by searching, and scanning it again brings it back."],
   ["2026-10-21","Use-soon reminders","Everything you add is now dated. Items getting close to their estimated use-by date get an amber tag, and a banner and the Use soon filter show what to use first. Tap an item to set its food type, how long it keeps, or the date printed on the package."],
