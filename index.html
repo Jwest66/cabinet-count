@@ -48,11 +48,16 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--surfa
 input[type=checkbox]{width:auto;accent-color:var(--accent)}
 input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.chips[hidden]{display:none}
+#catChips{margin-top:-10px}
 .chip{flex:none;font:500 .8rem var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;padding:6px 12px;cursor:pointer}
 .chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .list{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .row{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:12px 14px;border-top:1px solid var(--line)}
 .row:first-child{border-top:0}
+.list .group{margin:0;padding:14px 14px 6px;font:600 .72rem var(--f-body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-top:1px solid var(--line)}
+.list .group:first-child{border-top:0}
+.list .group+.row{border-top:0}
 .row .main{min-width:0;cursor:pointer;background:none;border:0;padding:0;text-align:left;color:inherit;font:inherit;display:flex;align-items:center;gap:12px}
 .row .text{min-width:0;display:block}
 .thumb{position:relative;flex:none;width:44px;height:44px;border-radius:10px;overflow:hidden;display:grid;place-items:center;font:700 1.1rem var(--f-display)}
@@ -161,6 +166,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
   </header>
   <input id="q" type="search" placeholder="Search items or barcodes" aria-label="Search items">
   <div class="chips" id="chips" role="group" aria-label="Filter by location"></div>
+  <div class="chips" id="catChips" role="group" aria-label="Filter by category"></div>
   <div id="soonBanner" class="banner" role="status" hidden></div>
   <div id="listHost"></div>
 </div>
@@ -218,11 +224,13 @@ const BACKUP_KEY="cabinet-count:v1:before-sharing";
 const CLOUD_FLAG="cabinet-count:signed-in";
 const LOW_TAG_KEY="cabinet-count:show-low-tag"; // "off" hides the Low tag on this phone
 const showLowTag=()=>lsGet(LOW_TAG_KEY)!=="off";
+const GROUP_KEY="cabinet-count:group-list"; // "off" shows one A-Z list on this phone
+const groupList=()=>lsGet(GROUP_KEY)!=="off";
 const APP_URL=location.origin+location.pathname.replace(/index\.html$/,"");
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={items:[],filter:"All",q:"",mode:"add",loading:false};
+const state={items:[],filter:"All",cat:"All",q:"",mode:"add",loading:false};
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
 function lsSet(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);return true;}catch(e){return false;}}
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
@@ -386,6 +394,38 @@ function foodOf(i){
   if(!i.cat||!FOOD_BY_ID[i.cat])return guessFood(i.name);
   if(!i.catSet){const g=guessFood(i.name);if(SPLIT_FROM[g]===i.cat)return g;}
   return i.cat;
+}
+// Aisle groups for the list. Each food type belongs to one group, so items sort themselves:
+// change an item's food type to move it. Sauces and pastes are pulled out of Canned and Pasta by name.
+const GROUPS=[
+  ["Canned goods",["canned","cannedacid","cannedfish","cannedmilk"]],
+  ["Sauces and condiments",["condiments","hotsauce","mayo","dressing"]],
+  ["Spices and seasonings",["spices","seasonings"]],
+  ["Pasta, rice and beans",["pasta","boxedpasta","rice","brownrice","driedbeans"]],
+  ["Baking",["flour","wwflour","sugar","oil"]],
+  ["Breakfast and spreads",["cereal","oats","jam","nutbutter","syrup"]],
+  ["Snacks and sweets",["chips","crackers","cookies","bars","candy","nuts","driedfruit","dates"]],
+  ["Bread and tortillas",["bread","tortillas"]],
+  ["Drinks",["soda","water","beer","juice","coffee","tea","plantmilk"]],
+  ["Dairy and eggs",["milk","yogurt","eggs","butter","creamcheese","softdairy","softcheese","shredcheese","hardcheese"]],
+  ["Meat and seafood",["hotdogs","deli","bacon","sausage","chicken","groundmeat","meat","fish"]],
+  ["Produce",["berries","greens","apples","citrus","bananas","sweetpotatoes","potatoes","freshveg"]],
+  ["Frozen",["frozenproduce","icecream","frozenmeals"]],
+  ["Leftovers",["leftovers"]],
+  ["Pet food",["petfood"]],
+  ["Household",["none"]],
+  ["Other",[]]
+];
+const GROUP_OF=Object.fromEntries(GROUPS.flatMap(([g,ids])=>ids.map(id=>[id,g])));
+const GROUP_ORDER=Object.fromEntries(GROUPS.map(([g],n)=>[g,n]));
+const SAUCE_RE=/\b(sauces?|paste|salsa|pesto|marinara|alfredo|gravy)\b/;
+function groupOf(i){
+  const g=GROUP_OF[foodOf(i)]||"Other";
+  if((g==="Canned goods"||g==="Pasta, rice and beans"||g==="Other")&&!i.catSet){
+    const n=String(i.name||"").toLowerCase();
+    if(SAUCE_RE.test(n)&&!/\bapple ?sauce\b/.test(n))return"Sauces and condiments";
+  }
+  return g;
 }
 // Days this item keeps where it's stored: your own number first, then the USDA estimate.
 function keepDays(i){
@@ -789,18 +829,31 @@ function render(){
   if(soon.length)locs.splice(1,0,"Soon");
   if(!locs.includes(state.filter))state.filter="All";
   $("#chips").innerHTML=all.length?locs.map(l=>`<button class="chip" data-f="${esc(l)}" aria-pressed="${l===state.filter}">${l==="Low"?"Running low":l==="Soon"?"Use soon":esc(l)}</button>`).join(""):"";
+  // Category chips: only the groups that have something on the shelf.
+  const gAll=new Map(all.map(i=>[i.id,groupOf(i)]));
+  const cats=GROUPS.map(([g])=>g).filter(g=>have.some(i=>gAll.get(i.id)===g));
+  if(!cats.includes(state.cat))state.cat="All";
+  const useCats=groupList();
+  if(!useCats)state.cat="All";
+  $("#catChips").innerHTML=useCats&&cats.length>1?["All",...cats].map(g=>`<button class="chip" data-c="${esc(g)}" aria-pressed="${g===state.cat}">${g==="All"?"All categories":esc(g)}</button>`).join(""):"";
+  $("#catChips").hidden=!useCats||cats.length<2;
   renderBanner(soon);
   const q=state.q.toLowerCase();
   const rows=all.filter(i=>state.filter==="All"||(state.filter==="Soon"?soon.includes(i):state.filter==="Low"?(i.qty||0)<=(i.low??0):i.location===state.filter))
+    .filter(i=>state.cat==="All"||gAll.get(i.id)===state.cat)
     .filter(i=>q||state.filter==="Low"||(i.qty||0)>0)
     .filter(i=>!q||(i.name||"").toLowerCase().includes(q)||(i.barcode||"").includes(q))
     .sort(state.filter==="Soon"?(a,b)=>fr.get(a.id).next-fr.get(b.id).next:(a,b)=>(a.name||"").localeCompare(b.name||""));
+  // Group under aisle headings (except Use soon, which is ordered by date).
+  const grouped=groupList()&&state.filter!=="Soon",gOf=gAll;
+  if(grouped)rows.sort((a,b)=>GROUP_ORDER[gOf.get(a.id)]-GROUP_ORDER[gOf.get(b.id)]);
   if(state.loading&&!all.length){$("#listHost").innerHTML=`<div class="list"><div class="empty">Loading your household's list…</div></div>`;return;}
   if(!all.length){$("#listHost").innerHTML=`<div class="list"><div class="empty"><h2>${store===Cloud?"Your shared list is empty":"Your cabinet is empty"}</h2>Tap <b>Scan barcode</b> and hold a can or box up to the camera. The app looks up what it is, you confirm the name, and every scan after that adds one.</div></div>`;return;}
   if(!rows.length){$("#listHost").innerHTML=`<div class="list"><div class="empty">${q?"Nothing matches that search.":`<h2>You're all out</h2>Everything on your list is at 0. Tap <b>Running low</b> to see what you've used up, or scan something to add it back.`}</div></div>`;return;}
   const showLow=showLowTag();
-  $("#listHost").innerHTML=`<div class="list">${rows.map(i=>{const qty=Math.max(0,i.qty||0),isLow=qty<=(i.low??0),f=fr.get(i.id),lowTag=qty===0?"Out":showLow?"Low":"";
-    const freshTag=f.state==="past"?`<span class="tag past">Past ${fmtDate(f.next)}</span>`:f.state==="soon"?`<span class="tag soon">Use by ${fmtDate(f.next)}</span>`:"";return`
+  let lastG="";
+  $("#listHost").innerHTML=`<div class="list">${rows.map(i=>{const g=grouped?gOf.get(i.id):"",head=g&&g!==lastG?`<h3 class="group">${esc(g)}</h3>`:"";lastG=g||lastG;const qty=Math.max(0,i.qty||0),isLow=qty<=(i.low??0),f=fr.get(i.id),lowTag=qty===0?"Out":showLow?"Low":"";
+    const freshTag=f.state==="past"?`<span class="tag past">Past ${fmtDate(f.next)}</span>`:f.state==="soon"?`<span class="tag soon">Use by ${fmtDate(f.next)}</span>`:"";return`${head}
     <div class="row"><button class="main" data-edit="${esc(i.id)}">${thumbHTML(i)}<span class="text">
       <div class="name">${esc(i.name||"Unnamed item")}</div>
       <div class="meta"><span>${esc(i.location||"Cabinet")}</span>${freshTag}${isLow&&lowTag?`<span class="tag">${lowTag}</span>`:""}</div>
@@ -827,6 +880,7 @@ function renderBanner(soon){
 // Each entry is [date, title, text], newest first. Add new entries at the top with today's date.
 // The popup shows a phone only the entries newer than the last one it saw; the ⋯ menu shows them all.
 const WHATS_NEW=[
+  ["2026-12-16","Items sorted by category","Your list is now grouped under headings like Canned goods, Sauces and condiments, Spices, Snacks and Dairy. New scans land in the right group on their own, and the second row of buttons shows just one category. If something lands in the wrong place, tap it and change its food type. You can turn categories off in the ⋯ menu under Display."],
   ["2026-12-16","Tidier item names","Kroger, Publix and Kirkland are left off item names now, and every name is written in Title Case, like Creamy Peanut Butter. Your saved items were tidied up too."],
   ["2026-11-05","Turn Low tags off","If you usually keep just one of something, the Low tag can get noisy. Open the ⋯ menu and switch off Show Low tags. Out tags and the Running low filter still work."],
   ["2026-10-29","Used-up items step aside","When something hits 0 it leaves the main list. It's still remembered: find it under Running low or by searching, and scanning it again brings it back."],
@@ -900,7 +954,7 @@ function itemForm({title,item,note,lookupCode}){
     <div class="field"><label for="fLow">Flag as low at</label><input id="fLow" type="number" min="0" inputmode="numeric" value="${it.low??1}"></div>
     <div class="panel">
       <h3 style="margin:0">Freshness</h3>
-      <div class="field"><label for="fCat">Food type</label><select id="fCat"><option value="">Automatic</option>${foodOpts.map(f=>`<option value="${f.id}" ${it.catSet&&it.cat===f.id?"selected":""}>${esc(f.label)}</option>`).join("")}</select></div>
+      <div class="field"><label for="fCat">Food type</label><select id="fCat"><option value="">Automatic</option>${foodOpts.map(f=>`<option value="${f.id}" ${it.catSet&&it.cat===f.id?"selected":""}>${esc(f.label)}</option>`).join("")}</select><small class="note" id="fGroup"></small></div>
       <div class="field"><label for="fKeepN">Keeps for</label><div class="keep-row">
         <input id="fKeepN" type="number" min="1" inputmode="numeric" placeholder="USDA estimate" value="${keepPre?keepPre[1]:""}">
         <select id="fKeepU" aria-label="Unit">${[[1,"days"],[7,"weeks"],[30,"months"],[365,"years"]].map(([u,l])=>`<option value="${u}" ${(keepPre?keepPre[0]:30)===u?"selected":""}>${l}</option>`).join("")}</select>
@@ -934,6 +988,7 @@ function itemForm({title,item,note,lookupCode}){
   const drawFresh=()=>{
     const d=draft(),fr=freshness(d),food=FOOD_BY_ID[d.cat],auto=FOOD_BY_ID[autoFood()];
     $("#fCat").options[0].textContent=auto?`Automatic: ${auto.label}`:"Automatic: not sure";
+    $("#fGroup").textContent=`Category: ${groupOf({name:d.name,cat:d.cat,catSet:d.catSet})}`;
     const st=STORAGE[d.location]||"p";
     let note;
     if(d.keep>0)note=`Keeps ${fmtKeep(d.keep)} (your setting).`;
@@ -1179,6 +1234,8 @@ function openMenu(){
     <h3>Display</h3>
     <label class="toggle" for="mLowTag"><span><b>Show Low tags</b><small class="note">Marks items at or below their "flag as low" count. Out tags and the Running low filter stay either way.</small></span>
       <input type="checkbox" id="mLowTag" ${showLowTag()?"checked":""}></label>
+    <label class="toggle" for="mGroup"><span><b>Show categories</b><small class="note">Sorts the list under headings like Canned goods, Sauces and condiments, and Spices, with a row of buttons to show one category. Change an item's food type to move it.</small></span>
+      <input type="checkbox" id="mGroup" ${groupList()?"checked":""}></label>
     <h3>Backup</h3>
     <p class="note">${store===Cloud?"The shared list lives in your household's online database. A backup file is a snapshot you can keep.":"Your items are stored only on this phone. Save a backup now and then, or before switching phones."}</p>
     <div class="menu">
@@ -1228,6 +1285,8 @@ function openMenu(){
   on("#mNews",()=>openWhatsNew(true));
   const lt=$("#mLowTag");
   if(lt)lt.onchange=()=>{lsSet(LOW_TAG_KEY,lt.checked?null:"off");render();toast(lt.checked?"Low tags are on.":"Low tags are off. Out tags still show.");};
+  const gt=$("#mGroup");
+  if(gt)gt.onchange=()=>{lsSet(GROUP_KEY,gt.checked?null:"off");render();toast(gt.checked?"Categories are on.":"Categories are off. The list is A to Z.");};
   on("#mClose",closeSheet);
 }
 $("#restoreFile").addEventListener("change",async e=>{
@@ -1325,6 +1384,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream)clo
 /* ===================== list events ===================== */
 $("#q").addEventListener("input",e=>{state.q=e.target.value;render();});
 $("#chips").addEventListener("click",e=>{const b=e.target.closest("[data-f]");if(b){state.filter=b.dataset.f;render();}});
+$("#catChips").addEventListener("click",e=>{const b=e.target.closest("[data-c]");if(b){state.cat=b.dataset.c;render();}});
 $("#listHost").addEventListener("click",e=>{
   const t=e.target.closest("button");if(!t)return;
   if(t.dataset.inc)bump(t.dataset.inc,1);
