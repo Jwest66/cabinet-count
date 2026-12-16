@@ -294,6 +294,7 @@ function cleanItem(d){
   const at=parseInt(d.addedAt);if(at>0)o.addedAt=at;
   if(d.cat&&(d.cat in FOOD_BY_ID))o.cat=d.cat;
   if(d.catSet&&o.cat)o.catSet=true; // you picked the food type yourself
+  if(d.group&&(d.group in GROUP_ORDER))o.group=d.group; // you picked the category yourself
   const k=parseInt(d.keep);if(k>0)o.keep=Math.min(k,3650);
   const ub=parseInt(d.useBy),ua=parseInt(d.useByAt);if(ub>0&&ua>0){o.useBy=ub;o.useByAt=ua;}
   return o;
@@ -420,6 +421,7 @@ const GROUP_OF=Object.fromEntries(GROUPS.flatMap(([g,ids])=>ids.map(id=>[id,g]))
 const GROUP_ORDER=Object.fromEntries(GROUPS.map(([g],n)=>[g,n]));
 const SAUCE_RE=/\b(sauces?|paste|salsa|pesto|marinara|alfredo|gravy)\b/;
 function groupOf(i){
+  if(i.group&&(i.group in GROUP_ORDER))return i.group;
   const g=GROUP_OF[foodOf(i)]||"Other";
   if((g==="Canned goods"||g==="Pasta, rice and beans"||g==="Other")&&!i.catSet){
     const n=String(i.name||"").toLowerCase();
@@ -880,7 +882,7 @@ function renderBanner(soon){
 // Each entry is [date, title, text], newest first. Add new entries at the top with today's date.
 // The popup shows a phone only the entries newer than the last one it saw; the ⋯ menu shows them all.
 const WHATS_NEW=[
-  ["2026-12-16","Items sorted by category","Your list is now grouped under headings like Canned goods, Sauces and condiments, Spices, Snacks and Dairy. New scans land in the right group on their own, and the second row of buttons shows just one category. If something lands in the wrong place, tap it and change its food type. You can turn categories off in the ⋯ menu under Display."],
+  ["2026-12-16","Items sorted by category","Your list is now grouped under headings like Canned goods, Sauces and condiments, Spices, Snacks and Dairy. New scans land in the right group on their own, and the second row of buttons shows just one category. If something lands in the wrong place, tap it and pick a different category. You can turn categories off in the ⋯ menu under Display."],
   ["2026-12-16","Tidier item names","Kroger, Publix and Kirkland are left off item names now, and every name is written in Title Case, like Creamy Peanut Butter. Your saved items were tidied up too."],
   ["2026-11-05","Turn Low tags off","If you usually keep just one of something, the Low tag can get noisy. Open the ⋯ menu and switch off Show Low tags. Out tags and the Running low filter still work."],
   ["2026-10-29","Used-up items step aside","When something hits 0 it leaves the main list. It's still remembered: find it under Running low or by searching, and scanning it again brings it back."],
@@ -952,9 +954,10 @@ function itemForm({title,item,note,lookupCode}){
       <div class="field"><label for="fQty">How many</label><input id="fQty" type="number" min="0" inputmode="numeric" value="${Math.max(0,it.qty??1)}"></div>
     </div>
     <div class="field"><label for="fLow">Flag as low at</label><input id="fLow" type="number" min="0" inputmode="numeric" value="${it.low??1}"></div>
+    <div class="field"><label for="fGroup">Category</label><select id="fGroup"><option value="">Automatic</option>${GROUPS.map(([g])=>`<option ${it.group===g?"selected":""}>${esc(g)}</option>`).join("")}</select></div>
     <div class="panel">
       <h3 style="margin:0">Freshness</h3>
-      <div class="field"><label for="fCat">Food type</label><select id="fCat"><option value="">Automatic</option>${foodOpts.map(f=>`<option value="${f.id}" ${it.catSet&&it.cat===f.id?"selected":""}>${esc(f.label)}</option>`).join("")}</select><small class="note" id="fGroup"></small></div>
+      <div class="field"><label for="fCat">Food type</label><select id="fCat"><option value="">Automatic</option>${foodOpts.map(f=>`<option value="${f.id}" ${it.catSet&&it.cat===f.id?"selected":""}>${esc(f.label)}</option>`).join("")}</select></div>
       <div class="field"><label for="fKeepN">Keeps for</label><div class="keep-row">
         <input id="fKeepN" type="number" min="1" inputmode="numeric" placeholder="USDA estimate" value="${keepPre?keepPre[1]:""}">
         <select id="fKeepU" aria-label="Unit">${[[1,"days"],[7,"weeks"],[30,"months"],[365,"years"]].map(([u,l])=>`<option value="${u}" ${(keepPre?keepPre[0]:30)===u?"selected":""}>${l}</option>`).join("")}</select>
@@ -982,13 +985,13 @@ function itemForm({title,item,note,lookupCode}){
     const kn=parseFloat($("#fKeepN").value),keep=kn>0?Math.round(kn*parseInt($("#fKeepU").value)):0;
     const ub=$("#fUseBy").value?new Date($("#fUseBy").value+"T12:00").getTime():0;
     const cat=$("#fCat").value||autoFood();
-    return{name:$("#fName").value,location:$("#fLoc").value,qty,lots,cat,catSet:!!$("#fCat").value,keep,
+    return{name:$("#fName").value,location:$("#fLoc").value,qty,lots,cat,catSet:!!$("#fCat").value,group:$("#fGroup").value,keep,
       useBy:ub&&lots.length?ub:0,useByAt:ub&&lots.length?lots[0].at:0,addedAt:it.addedAt||Date.now()};
   };
   const drawFresh=()=>{
     const d=draft(),fr=freshness(d),food=FOOD_BY_ID[d.cat],auto=FOOD_BY_ID[autoFood()];
     $("#fCat").options[0].textContent=auto?`Automatic: ${auto.label}`:"Automatic: not sure";
-    $("#fGroup").textContent=`Category: ${groupOf({name:d.name,cat:d.cat,catSet:d.catSet})}`;
+    $("#fGroup").options[0].textContent=`Automatic: ${groupOf({name:d.name,cat:d.cat,catSet:d.catSet})}`;
     const st=STORAGE[d.location]||"p";
     let note;
     if(d.keep>0)note=`Keeps ${fmtKeep(d.keep)} (your setting).`;
@@ -1040,7 +1043,7 @@ function itemForm({title,item,note,lookupCode}){
       img:fImg,photo:fPhoto,imgOff:picRemoved||(!!it.imgOff&&code===it.barcode),
       imgTry:looked?IMG_TRY:(code===it.barcode?it.imgTry:0)};
     const fd=draft();
-    Object.assign(data,{lots:fd.lots,addedAt:fd.addedAt,cat:fd.cat,catSet:fd.catSet,keep:fd.keep,useBy:fd.useBy,useByAt:fd.useByAt});
+    Object.assign(data,{lots:fd.lots,addedAt:fd.addedAt,cat:fd.cat,catSet:fd.catSet,group:fd.group,keep:fd.keep,useBy:fd.useBy,useByAt:fd.useByAt});
     if(it.id){
       // Apply your count change on top of the latest count, so scans made while this was open aren't lost.
       const cur=state.items.find(x=>x.id===it.id)||it,delta=Math.max(0,parseInt(data.qty)||0)-Math.max(0,it.qty||0);
@@ -1234,7 +1237,7 @@ function openMenu(){
     <h3>Display</h3>
     <label class="toggle" for="mLowTag"><span><b>Show Low tags</b><small class="note">Marks items at or below their "flag as low" count. Out tags and the Running low filter stay either way.</small></span>
       <input type="checkbox" id="mLowTag" ${showLowTag()?"checked":""}></label>
-    <label class="toggle" for="mGroup"><span><b>Show categories</b><small class="note">Sorts the list under headings like Canned goods, Sauces and condiments, and Spices, with a row of buttons to show one category. Change an item's food type to move it.</small></span>
+    <label class="toggle" for="mGroup"><span><b>Show categories</b><small class="note">Sorts the list under headings like Canned goods, Sauces and condiments, and Spices, with a row of buttons to show one category. Tap an item to move it to another category.</small></span>
       <input type="checkbox" id="mGroup" ${groupList()?"checked":""}></label>
     <h3>Backup</h3>
     <p class="note">${store===Cloud?"The shared list lives in your household's online database. A backup file is a snapshot you can keep.":"Your items are stored only on this phone. Save a backup now and then, or before switching phones."}</p>
