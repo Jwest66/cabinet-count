@@ -253,10 +253,10 @@ const randId=()=>"it_"+Date.now().toString(36)+Math.random().toString(36).slice(
 const idForItem=d=>d.barcode?("bc_"+d.barcode.replace(/[^A-Za-z0-9]/g,"").slice(0,60)):randId();
 function safeImg(u){u=String(u||"");return /^https:\/\/[^\s"'<>]{6,600}$/.test(u)?u:"";}
 function safePhoto(p){p=String(p||"");return p.length<=90000&&/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(p)?p:"";}
-// Store brands are dropped from names (the shelf already tells you where it came from), and names are
+// Store brands (and seller tags like bhfm) are dropped from names (the shelf already tells you where it came from), and names are
 // written in Title Case so lists from different databases look alike. Words with their own mix of
 // capitals (McCormick, GreenWise) are kept as they are; units and small joining words stay lowercase.
-const STORE_BRANDS=/\b(?:kirkland(?:\s+signature)?|kroger|publix)\b\s*[®™]?(?:'s\b)?/gi;
+const STORE_BRANDS=/\b(?:kirkland(?:\s+signature)?|kroger|publix|amazon(?:\s+(?:basics|fresh|brand))?|bhfm)\b\s*[®™]?(?:'s\b)?/gi;
 const NAME_LOWER=new Set("an and as at by for from in of on or the to with oz fl lb lbs ct pk g kg mg ml".split(" "));
 const NAME_UPPER=new Set("bbq xl xxl usa usda pb&j pb tv ny ii iii".split(" "));
 function titleWord(w,first){
